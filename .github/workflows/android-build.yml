@@ -12,10 +12,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download & extract committed source zip
+      - name: Extract committed source zip
         run: |
-          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/U-MX-github-3file.zip" -o bundle.zip
-          unzip -o bundle.zip
+          ZIP=$(find . -maxdepth 1 -name 'U-MX-github-3file*.zip' | head -n 1)
+          test -n "$ZIP" || { echo "::error::File zip sumber tidak ditemukan di root repo"; exit 1; }
+          echo "Mengekstrak: $ZIP"
+          unzip -o "$ZIP"
           unzip -o U-MX-source.zip
 
       - name: Set up JDK 17
@@ -33,7 +35,12 @@ jobs:
         run: sh ./run-c-tests.sh
 
       - name: Build Debug APK
-        run: sh ./gradlew assembleDebug --stacktrace
+        run: |
+          set -o pipefail
+          sh ./gradlew assembleDebug --stacktrace 2>&1 | tee build.log || {
+            grep -E "FAILURE:|What went wrong|Execution failed|^e: |error:|Could not |No such file" build.log | head -20 | sed 's/^/::error::/' || true
+            exit 1
+          }
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
