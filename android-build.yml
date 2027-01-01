@@ -1,0 +1,61 @@
+name: Build U-MX Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract committed source
+        run: |
+          ZIP=$(find . -maxdepth 1 -name 'U-MX-github-3file*.zip' | head -n 1)
+          if [ -n "$ZIP" ]; then
+            echo "Mengekstrak bundle: $ZIP"
+            unzip -o "$ZIP"
+          fi
+          if [ -f U-MX-source.zip ]; then
+            unzip -o U-MX-source.zip
+          fi
+          test -f gradlew || { echo "::error::Sumber U-MX tidak ditemukan"; exit 1; }
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then yes | "$SDKMANAGER" --licenses > /dev/null || true; fi
+
+      - name: Run C DSP unit tests
+        run: sh ./run-c-tests.sh
+
+      - name: Build Debug APK
+        run: |
+          set -o pipefail
+          sh ./gradlew assembleDebug --stacktrace 2>&1 | tee build.log || {
+            grep -E "FAILURE:|What went wrong|Execution failed|^e: |error:|Could not |No such file" build.log | head -20 | sed 's/^/::error::/' || true
+            exit 1
+          }
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: U-MX-Debug-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
