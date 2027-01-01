@@ -1,0 +1,68 @@
+name: Build U-MX Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract committed U-MX source
+        run: |
+          set -e
+          BUNDLE=$(find . -maxdepth 1 -type f -name 'U-MX-github-3file*.zip' | head -n 1)
+          if [ -n "$BUNDLE" ]; then
+            echo "Unwrapping bundle: $BUNDLE"
+            unzip -o "$BUNDLE" -d _bundle
+            if [ -f _bundle/U-MX-source.zip ]; then cp _bundle/U-MX-source.zip ./U-MX-source.zip; fi
+            if [ -f _bundle/README.md ] && [ ! -f ./README.md ]; then cp _bundle/README.md ./README.md; fi
+            rm -rf _bundle
+          fi
+          if [ -f ./U-MX-source.zip ]; then
+            echo "Extracting U-MX-source.zip"
+            unzip -o ./U-MX-source.zip
+          fi
+          chmod +x ./gradlew ./run-c-tests.sh 2>/dev/null || true
+          test -f ./gradlew || { echo "::error::Sumber U-MX tidak ditemukan. Upload U-MX-github-3file.zip atau U-MX-source.zip ke root repo."; exit 1; }
+          test -f ./app/src/main/assets/index.html || { echo "::error::assets/index.html tidak ditemukan"; exit 1; }
+          grep -q 'openFullPage' ./app/src/main/assets/index.html || { echo "::error::Kokpit lama terdeteksi (openFullPage tidak ada)"; exit 1; }
+          grep -q 'UmxBridge' ./app/src/main/java/com/umx/player/MainActivity.kt || { echo "::error::MainActivity lama terdeteksi (UmxBridge tidak ada)"; exit 1; }
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then yes | "$SDKMANAGER" --licenses > /dev/null || true; fi
+
+      - name: Run C DSP unit tests
+        run: sh ./run-c-tests.sh
+
+      - name: Build Debug APK
+        run: |
+          set -o pipefail
+          sh ./gradlew assembleDebug --stacktrace 2>&1 | tee build.log || {
+            grep -E "FAILURE:|What went wrong|Execution failed|^e: |error:|Could not |No such file" build.log | head -20 | sed 's/^/::error::/' || true
+            exit 1
+          }
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: U-MX-Debug-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
